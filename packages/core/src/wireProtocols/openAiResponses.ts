@@ -2,6 +2,9 @@
 // the OpenAI SDK's `responses` API. The wallet keeps no conversation, so a request carries its
 // whole input. Streamed answers go as typed events: the message item and its text deltas, one item
 // per tool call, then `response.completed` with the usage.
+// The Vercel AI SDK, whose `store` option is on unless the site turns it off, names the text of an
+// earlier answer by an `item_reference` to its id instead of sending it again. Each fetch keeps the
+// items of the answers it gave, the last 256 it used, and reads a reference as the item it names.
 
 import { textOf } from '../chatContent.ts';
 import type {
@@ -14,7 +17,7 @@ import type { WalletAnswer } from './walletAnswer.ts';
 import {
   EMPTY_PARAMETERS, errorType, filePart, requestToolArguments, toolNameOf, unsupported, userContent,
 } from './wireProtocol.ts';
-import type { AnswerContext, WireProtocol, WireRequest } from './wireProtocol.ts';
+import type { AnswerContext, StreamError, WireProtocol, WireRequest } from './wireProtocol.ts';
 
 interface InputPart {
   type: string;
@@ -27,6 +30,7 @@ interface InputPart {
 
 interface InputItem {
   type?: string;
+  id?: string;
   role?: string;
   content?: string | InputPart[];
   call_id?: string;
@@ -55,10 +59,37 @@ interface ResponsesBody {
   stream?: boolean;
 }
 
+const ANSWERED_ITEMS = 256;
+
+// The output items of the answers one fetch gave, by id. A reference moves its item last, so the items of a
+// conversation still going stay while those of older ones leave.
+class AnsweredItems {
+  private readonly items = new Map<string, InputItem>();
+
+  remember(items: InputItem[]): void {
+    items.forEach((item) => this.items.set(item.id ?? '', item));
+    while (this.items.size > ANSWERED_ITEMS) {
+      this.items.delete(this.items.keys().next().value!);
+    }
+  }
+
+  recall(id = ''): InputItem {
+    const item = this.items.get(id);
+    if (!item) {
+      throw unsupported(`an item_reference to ${id}, an answer this page does not hold: send the item itself, `
+        + 'as the Vercel AI SDK does with store: false');
+    }
+    this.items.delete(id);
+    this.items.set(id, item);
+    return item;
+  }
+}
+
 // The conversation being read, with the name of each tool call for the results that answer it.
 interface Reading {
   messages: ChatMessage[];
   names: Map<string, string>;
+  answered: AnsweredItems;
 }
 
 function partOf(part: InputPart): ContentPart {
@@ -113,9 +144,12 @@ function readMessage(item: InputItem): ChatMessage {
   }
 }
 
-// Reasoning items hold the provider's own thinking, which another account cannot read.
+// Reasoning items hold the provider's own thinking, which another account cannot read. A reference names an item
+// of an answer this fetch gave.
 function readItem(reading: Reading, item: InputItem): void {
-  if (item.type === 'function_call') {
+  if (item.type === 'item_reference') {
+    readItem(reading, reading.answered.recall(item.id));
+  } else if (item.type === 'function_call') {
     readFunctionCall(reading, item);
   } else if (item.type === 'function_call_output') {
     const toolCallId = item.call_id ?? '';
@@ -128,8 +162,8 @@ function readItem(reading: Reading, item: InputItem): void {
   }
 }
 
-function readInput(body: ResponsesBody): ChatMessage[] {
-  const reading: Reading = { messages: [], names: new Map() };
+function readInput(body: ResponsesBody, answered: AnsweredItems): ChatMessage[] {
+  const reading: Reading = { messages: [], names: new Map(), answered };
   if (body.instructions) {
     reading.messages.push({ role: 'system', content: body.instructions });
   }
@@ -167,14 +201,14 @@ function readFormat(format: NonNullable<ResponsesBody['text']>['format']): Respo
   return { type: 'json', name: format.name, schema: format.schema, strict: format.strict };
 }
 
-function read(raw: Record<string, unknown>): WireRequest {
+function read(raw: Record<string, unknown>, answered: AnsweredItems): WireRequest {
   const body = raw as ResponsesBody;
   if (body.previous_response_id) {
     throw unsupported('previous_response_id: send the whole conversation, AI Wallet keeps none');
   }
   return {
     request: {
-      messages: readInput(body),
+      messages: readInput(body, answered),
       tools: readTools(body.tools),
       options: {
         maxTokens: body.max_output_tokens,
@@ -231,7 +265,7 @@ function responseObject(context: AnswerContext, model: string, response?: ChatRe
   };
 }
 
-function outputItems(context: AnswerContext, { message }: ChatResponse) {
+function outputItems(context: AnswerContext, { message }: ChatResponse): InputItem[] {
   const text = message.content ? [messageItem(`msg_${context.id}`, message.content)] : [];
   return [...text, ...(message.toolCalls ?? []).map(functionCallItem)];
 }
@@ -260,7 +294,9 @@ function writeFunctionCall(send: ReturnType<typeof eventSender>, call: ToolCall,
   send('response.output_item.done', { output_index: index, item });
 }
 
-async function stream(answer: WalletAnswer, write: EventWriter, context: AnswerContext): Promise<void> {
+async function stream(
+  answer: WalletAnswer, write: EventWriter, context: AnswerContext, answered: AnsweredItems,
+): Promise<void> {
   const send = eventSender(write);
   const id = `msg_${context.id}`;
   send('response.created', { response: responseObject(context, (await answer.started).model) });
@@ -281,25 +317,37 @@ async function stream(answer: WalletAnswer, write: EventWriter, context: AnswerC
   }
   const offset = streamed ? 1 : 0;
   (response.message.toolCalls ?? []).forEach((call, index) => writeFunctionCall(send, call, index + offset));
-  const final = responseObject(context, response.model, response, outputItems(context, response));
+  const output = outputItems(context, response);
+  answered.remember(output);
+  const final = responseObject(context, response.model, response, output);
   send(final.status === 'completed' ? 'response.completed' : 'response.incomplete', { response: final });
 }
 
-function body(response: ChatResponse, context: AnswerContext) {
-  return responseObject(context, response.model, response, outputItems(context, response));
+function body(response: ChatResponse, context: AnswerContext, answered: AnsweredItems) {
+  const output = outputItems(context, response);
+  answered.remember(output);
+  return responseObject(context, response.model, response, output);
 }
 
 function errorBody(error: WalletRequestError) {
   return { error: { message: error.message, type: errorType(error.status), param: null, code: null } };
 }
 
-export const openAiResponses: WireProtocol = {
-  read,
-  stream,
-  body,
-  error: errorBody,
-  streamError: (error) => ({
+function streamError(error: WalletRequestError): StreamError {
+  return {
     data: { type: 'error', code: errorType(error.status), message: error.message, param: null },
     event: 'error',
-  }),
-};
+  };
+}
+
+/** The protocol for one fetch, which keeps the items of the answers it gives. */
+export function createOpenAiResponses(): WireProtocol {
+  const answered = new AnsweredItems();
+  return {
+    read: (raw) => read(raw, answered),
+    stream: (answer, write, context) => stream(answer, write, context, answered),
+    body: (response, context) => body(response, context, answered),
+    error: errorBody,
+    streamError,
+  };
+}

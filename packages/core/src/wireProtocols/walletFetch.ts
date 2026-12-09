@@ -2,7 +2,8 @@
 // reads the request into the wallet's chat format, asks the wallet, and answers in the same
 // protocol, streamed or whole. Nothing reaches the network: the host the SDK targets does not
 // matter, and its API key is never read. An answer that fails before any text comes back as an
-// HTTP error with the wallet's status, so each SDK raises its own typed error.
+// HTTP error with the wallet's status, so each SDK raises its own typed error. Each fetch keeps the
+// Responses items it answered, which a later request may name (openAiResponses.ts).
 
 import type { ProviderSession } from '../types.ts';
 import { WalletRequestError } from '../walletProvider.ts';
@@ -10,24 +11,32 @@ import { anthropicMessages } from './anthropicMessages.ts';
 import { eventStream } from './eventStream.ts';
 import { geminiContents } from './geminiContents.ts';
 import { openAiChat } from './openAiChat.ts';
-import { openAiResponses } from './openAiResponses.ts';
+import { createOpenAiResponses } from './openAiResponses.ts';
 import { askWallet } from './walletAnswer.ts';
 import type { WalletAnswer } from './walletAnswer.ts';
 import type { AnswerContext, WireProtocol, WireRequest } from './wireProtocol.ts';
 
 export type WalletFetch = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 
-const ROUTES: { path: RegExp; protocol: WireProtocol }[] = [
-  { path: /\/chat\/completions$/, protocol: openAiChat },
-  { path: /\/responses$/, protocol: openAiResponses },
-  { path: /\/messages$/, protocol: anthropicMessages },
-  { path: /:(stream)?generateContent$/i, protocol: geminiContents },
-];
+interface Route {
+  path: RegExp;
+  protocol: WireProtocol;
+}
+
+// The protocols of one fetch.
+function routes(): Route[] {
+  return [
+    { path: /\/chat\/completions$/, protocol: openAiChat },
+    { path: /\/responses$/, protocol: createOpenAiResponses() },
+    { path: /\/messages$/, protocol: anthropicMessages },
+    { path: /:(stream)?generateContent$/i, protocol: geminiContents },
+  ];
+}
 
 const JSON_HEADERS = { 'content-type': 'application/json' };
 
-function protocolFor(request: Request, url: URL): WireProtocol | undefined {
-  return request.method === 'POST' ? ROUTES.find((route) => route.path.test(url.pathname))?.protocol : undefined;
+function protocolFor(protocols: Route[], request: Request, url: URL): WireProtocol | undefined {
+  return request.method === 'POST' ? protocols.find((route) => route.path.test(url.pathname))?.protocol : undefined;
 }
 
 function jsonResponse(status: number, body: unknown): Response {
@@ -109,11 +118,12 @@ function connectedUnlessAborted(connecting: Promise<ProviderSession>, signal: Ab
 }
 
 export function createWalletFetch(connectedSession: () => Promise<ProviderSession>): WalletFetch {
+  const protocols = routes();
   return async (input, init) => {
     const request = asRequest(input, init);
     request.signal.throwIfAborted();
     const url = new URL(request.url);
-    const protocol = protocolFor(request, url);
+    const protocol = protocolFor(protocols, request, url);
     if (!protocol) {
       return notAnswered(request, url);
     }
