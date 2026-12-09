@@ -10,7 +10,7 @@
 
 import { Client, SdkHttpError, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { toolError } from './toolError.ts';
-import type { ToolCallOptions, ToolDefinition, ToolSource } from './types.ts';
+import type { ToolCallOptions, ToolDefinition, ToolListOptions, ToolSource } from './types.ts';
 
 // The fetch the client sends its requests with, called with the server's address and the request.
 export type McpFetch = (url: string | URL, init?: RequestInit) => Promise<Response>;
@@ -120,9 +120,10 @@ export class McpToolSource implements ToolSource {
   }
 
   // The catalog is read at each call, on the kept connection. The server lists the tools of the caller's level,
-  // so a visitor who signs in sees the tools of their account at the next question, which reads it once.
-  async listTools(): Promise<ToolDefinition[]> {
-    const { tools } = await this.request((client) => client.listTools());
+  // so a visitor who signs in sees the tools of their account at the next question, which reads it once. A stopped
+  // answer aborts the request for the list. The connection is shared by every call, so its handshake runs on.
+  async listTools({ signal }: ToolListOptions = {}): Promise<ToolDefinition[]> {
+    const { tools } = await this.request((client) => client.listTools(undefined, { signal }));
     return tools.map((tool) => ({
       name: tool.name,
       description: tool.description ?? '',

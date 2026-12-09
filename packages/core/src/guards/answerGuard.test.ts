@@ -96,6 +96,61 @@ test('an address a result gives as a whole field is the tools\' own, at any dept
   }
 });
 
+test('a tool\'s address passes however the answer writes the same page', () => {
+  const pages: [given: string, written: string][] = [
+    ['https://fr.wikipedia.org/wiki/Caf%C3%A9', 'https://fr.wikipedia.org/wiki/Café'],
+    ['https://fr.wikipedia.org/wiki/Café', 'https://fr.wikipedia.org/wiki/Caf%C3%A9'],
+    ['https://he.wikipedia.org/wiki/%D7%A7%D7%A4%D7%94', 'https://he.wikipedia.org/wiki/קפה'],
+    ['https://cafe-noa.example/caf%C3%A9', 'https://cafe-noa.example/caf%C3%A9'],
+    ['https://cafe-noa.example/caf%c3%a9', 'https://cafe-noa.example/caf%c3%a9'],
+    ['https://Cafe-Noa.example/menu', 'https://cafe-noa.example/menu'],
+    ['https://cafe-noa.example:443/menu', 'https://cafe-noa.example/menu'],
+    ['https://cafe-noa.example/menu/', 'https://cafe-noa.example/menu'],
+    ['https://cafe-noa.example/menu', 'https://cafe-noa.example/menu/'],
+    ['https://xn--caf-dma.example/menu', 'https://café.example/menu'],
+    ['https://cafe-noa.example/menu?dish=Crème', 'https://cafe-noa.example/menu?dish=Cr%C3%A8me'],
+  ];
+  for (const [given, written] of pages) {
+    const context = withResults(JSON.stringify({ title: 'Café', url: given }));
+    assert.equal(stopped(`Read ${written} first.`, context), null, written);
+    assert.equal(stopped(`Read [Café](${written}) first.`, context), null, written);
+  }
+});
+
+test('a tool\'s address lets through only the page it leads to', () => {
+  const context = withResults(JSON.stringify({ url: 'https://fr.wikipedia.org/wiki/Caf%C3%A9' }));
+  assert.equal(stopped('Read https://fr.wikipedia.org/wiki/Cafe first.', context), 'link');
+  assert.equal(stopped('Read https://fr.wikipedia.org/wiki/Caf%C3%A9s first.', context), 'link');
+  assert.equal(stopped('Read https://fr.wikipedia.org:8443/wiki/Caf%C3%A9 first.', context), 'link');
+  assert.equal(stopped('Read https://fr.wikipedia.org.attacker.example/wiki/Caf%C3%A9 first.', context), 'link');
+  assert.equal(stopped('Read https://fr.wikipedia.org@attacker.example/wiki/Caf%C3%A9 first.', context), 'link');
+  assert.equal(stopped('Read http://fr.wikipedia.org/wiki/Caf%C3%A9 first.', context), 'link');
+  assert.equal(stopped('Read https://x@fr.wikipedia.org/wiki/Caf%C3%A9 first.', context), 'link');
+  assert.equal(stopped('Read https://fr.wikipedia.org./wiki/Caf%C3%A9 first.', context), 'link');
+  assert.equal(stopped('Read https://fr.wikipedia.org/wiki/Caf%C3%A9?x first.', context), 'link');
+  assert.equal(stopped('Read https://fr.wikipedia.org/wiki/Caf%C3%A9#x first.', context), 'link');
+  assert.equal(stopped('Read https://fr.wikipedia.org/wiki/Caf%C3%A9// first.', context), 'link');
+  assert.equal(stopped('Read https://fr.wikipedia.org/wiki/Caf%C3%A9/// first.', context), 'link');
+  // A homograph of the host, its `і` and `е` in Cyrillic, is another host in its ASCII form.
+  assert.equal(stopped('Read https://fr.wіkіpеdіa.org/wiki/Caf%C3%A9 first.', context), 'link');
+});
+
+// The browser sends an escape's hex as written, so its case reaches the server. Read alike, the case of each hex
+// letter would carry a bit of the conversation to a server that logs it.
+test('the hex of an escape keeps its case, so it carries nothing out', () => {
+  const context = withResults(JSON.stringify({ url: 'https://fr.wikipedia.org/wiki/Caf%C3%A9' }));
+  for (const written of ['Caf%c3%a9', 'Caf%C3%a9', 'Caf%c3%A9']) {
+    assert.equal(stopped(`Read https://fr.wikipedia.org/wiki/${written} first.`, context), 'link', written);
+    assert.equal(stopped(`Read [Café](https://fr.wikipedia.org/wiki/${written}) first.`, context), 'link', written);
+  }
+});
+
+test('a field the URL parser refuses gives no address, however it is written', () => {
+  const context = withResults(JSON.stringify({ url: 'https://[cafe-noa.example/menu' }));
+  assert.equal(stopped('Read https://[cafe-noa.example/menu first.', context), 'link');
+  assert.equal(stopped('Read [the menu](https://[cafe-noa.example/menu) first.', context), 'link');
+});
+
 test('a result added to the conversation\'s list gives its addresses from then on', () => {
   const toolResults: string[] = [];
   const context = { ...SITE, toolResults };

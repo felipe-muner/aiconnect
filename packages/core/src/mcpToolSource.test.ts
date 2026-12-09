@@ -243,3 +243,32 @@ test('a call whose signal aborts rejects at once', { timeout: 10_000 }, async (c
   setTimeout(() => controller.abort(), 50);
   await assert.rejects(call, /aborted/);
 });
+
+// A server that answers its handshake and leaves its first tool list unanswered, as a server still loading its
+// catalog does.
+function serverWithHangingCatalog() {
+  let listed = 0;
+  return createServer(async (request, response) => {
+    const body = await new Response(request as unknown as ReadableStream).text();
+    if (body.includes('"tools/list"') && (listed += 1) === 1) {
+      return;
+    }
+    const server = new McpServer({ name: 'bookshop', version: '1.0.0' });
+    server.registerTool('search', { description: 'Search the catalog' }, async () => ({ content: [] }));
+    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
+    await server.connect(transport);
+    await transport.handleRequest(request, response, body ? JSON.parse(body) : undefined);
+  });
+}
+
+// Without the signal, the reading would wait for the client's timeout of 60 seconds, past this test's own.
+test('a reading of the catalog whose signal aborts rejects at once, and the next one reads it', {
+  timeout: 10_000,
+}, async (context) => {
+  const source = new McpToolSource(await listening(serverWithHangingCatalog(), context));
+  const controller = new AbortController();
+  const reading = source.listTools({ signal: controller.signal });
+  setTimeout(() => controller.abort(), 50);
+  await assert.rejects(reading, /aborted/);
+  assert.deepEqual((await source.listTools()).map((tool) => tool.name), ['search']);
+});

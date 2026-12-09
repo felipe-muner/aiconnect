@@ -69,7 +69,7 @@ The model reads only names, descriptions and input schemas. Everything it needs 
 ## How the SDK reads tools
 
 - `new McpToolSource(url, clientName)`: a relative `url` resolves against the page, so build it in the browser (on the first call, in a component that also renders on the server). It connects over Streamable HTTP on first use and reuses the connection.
-- `listTools()` reads the tool list once per instance. Create the source once per page.
+- `listTools()` reads the tool list at each question, on the connection the source keeps, so a visitor who signs in gets the tools of their account. Create the source once per page. Stop cancels a reading still running.
 - `callTool` returns the text parts of the result joined with line breaks; other content types are dropped. Return data as text, usually JSON.
 - A result with `isError: true` reaches the model as `Tool error: ` followed by its text.
 - The loop calls tools in the order the model asks, then sends the conversation back, up to 6 steps by default (`maxSteps` of `runConversation`); the last step offers no tools.

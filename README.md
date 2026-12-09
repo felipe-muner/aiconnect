@@ -311,7 +311,7 @@ On Shopify, AI Connect comes as an app with a theme app extension: the merchant 
 
 ## Expose your site's tools over MCP
 
-Your site serves its tools from an MCP server, and the visitor's model calls them from the page. `McpToolSource` is the MCP client of `@tensorpass/aiconnect`. It connects over Streamable HTTP on first use, reads the tool list once and returns each result as text.
+Your site serves its tools from an MCP server, and the visitor's model calls them from the page. `McpToolSource` is the MCP client of `@tensorpass/aiconnect`. It connects over Streamable HTTP on first use, reads the tool list at each question, so a visitor who signs in gets the tools of their account, and returns each result as text.
 
 ```ts
 import { McpToolSource } from '@tensorpass/aiconnect';

@@ -38,9 +38,9 @@ function mcpTools(url: string): ToolSource {
     return source;
   };
   return {
-    listTools: async () => {
+    listTools: async (options) => {
       try {
-        return await (await connected()).listTools();
+        return await (await connected()).listTools(options);
       } catch (error) {
         throw toolsFailed(error);
       }
