@@ -94,6 +94,47 @@ test('Firefox for Android adds the wallet from Firefox Add-ons, and a web view k
   assert.equal(androidBrowserOf(MAC), null);
 });
 
+// What an Android browser sends with Desktop site on: a Linux computer's user agent, and the platform that
+// Chrome and Firefox freeze on Android.
+const LINUX_CHROME = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 '
+  + 'Safari/537.36';
+const DESKTOP_SITE = { mobile: false, touchPoints: 5, platform: 'Linux armv81' };
+
+test('Chrome, Samsung Internet and Edge on Android with Desktop site on use the TensorPass app', () => {
+  const chromium: [string, string[]][] = [
+    [LINUX_CHROME, ['Chromium', 'Google Chrome']],
+    [LINUX_CHROME.replace('Chrome/', 'SamsungBrowser/28.0 Chrome/'), ['Samsung Internet', 'Chromium']],
+    [`${LINUX_CHROME} EdgA/142.0.0.0`, ['Microsoft Edge', 'Chromium']],
+  ];
+  for (const [userAgent, brands] of chromium) {
+    assert.equal(androidBrowserOf(userAgent), null, userAgent);
+    assert.equal(androidBrowserOf(userAgent, DESKTOP_SITE.platform), 'chromium', userAgent);
+    assert.deepEqual(walletRouteOf(signals(userAgent, { ...DESKTOP_SITE, brands }), PAGE), { kind: 'androidApp' });
+  }
+  const firefox = 'Mozilla/5.0 (X11; Linux x86_64; rv:145.0) Gecko/20100101 Firefox/145.0';
+  assert.deepEqual(walletRouteOf(signals(firefox, DESKTOP_SITE), PAGE), {
+    kind: 'install', browser: 'firefox', url: WALLET_STORES.firefoxAddOns.url,
+  });
+});
+
+test('touch screen computers keep the computer\'s route, whatever their CPU', () => {
+  const chromeWebStore = { kind: 'install', browser: 'chrome', url: WALLET_STORES.chromeWebStore.url };
+  const chromebook = LINUX_CHROME.replace('Linux x86_64', 'CrOS x86_64 14541.0.0');
+  const windows = LINUX_CHROME.replace('X11; Linux x86_64', 'Windows NT 10.0; Win64; x64');
+  // Chromium reports `Linux x86_64` on an ARM Linux laptop and an ARM Chromebook as on an Intel one.
+  const computers: [string, string][] = [[LINUX_CHROME, 'Linux x86_64'], [chromebook, 'Linux x86_64'],
+    [windows, 'Win32']];
+  for (const [userAgent, platform] of computers) {
+    const touch = signals(userAgent, { brands: ['Google Chrome'], touchPoints: 10, platform });
+    assert.deepEqual(walletRouteOf(touch, PAGE), chromeWebStore, userAgent);
+  }
+  // A browser that reports its real CPU, as Firefox on an ARM Linux laptop does, is read as a computer too.
+  const firefox = 'Mozilla/5.0 (X11; Linux aarch64; rv:145.0) Gecko/20100101 Firefox/145.0';
+  assert.deepEqual(walletRouteOf(signals(firefox, { touchPoints: 10, platform: 'Linux aarch64' }), PAGE), {
+    kind: 'install', browser: 'firefox', url: WALLET_STORES.firefoxAddOns.url,
+  });
+});
+
 test('computers keep the wallet\'s install address for their browser', () => {
   assert.deepEqual(walletRouteOf(signals(`${MAC} Version/27.2 Safari/605.1.15`), PAGE), {
     kind: 'install', browser: 'safari', url: 'https://tensorpass.app/wallet?browser=safari',

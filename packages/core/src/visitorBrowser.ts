@@ -17,15 +17,17 @@ export const BROWSER_NAMES: Record<Exclude<VisitorBrowser, 'other'>, string> = {
 };
 
 // What a page can read of its browser: the user agent, the brands of `navigator.userAgentData` where the
-// browser gives them, Brave's own `navigator.brave`, whether the device is a phone or a tablet, and the
+// browser gives them, Brave's own `navigator.brave`, whether the device is a phone or a tablet, the
 // touch points of its screen, `navigator.maxTouchPoints`, which tell an iPad that presents itself as a Mac
-// (5) from a Mac (0).
+// (5) from a Mac (0), and `navigator.platform`, which tells an Android device that asks for desktop sites
+// from a Linux computer (`ANDROID_PLATFORM`).
 export interface BrowserSignals {
   userAgent: string;
   brands: string[];
   brave: boolean;
   mobile: boolean;
   touchPoints?: number;
+  platform?: string;
 }
 
 const WALLET_PAGE = 'https://tensorpass.app/wallet';
@@ -52,6 +54,18 @@ const STORE_OF: Partial<Record<VisitorBrowser, WalletStore>> = {
   firefox: WALLET_STORES.firefoxAddOns,
 };
 const MOBILE = /Mobi|Android|iPhone|iPad|iPod/;
+
+// The `navigator.platform` of Chrome and of every Chromium browser built for Android, a constant since the
+// user agent reduction (Chromium's GetReducedNavigatorPlatform, the `1` standing in for the `l` of `armv8l`),
+// which Firefox for Android has reported too since version 123. It stays the same when the browser asks for
+// desktop sites, the default of Chrome on tablets of 10 inches and more: that mode sends the user agent of a
+// Linux computer with no Android token, and `userAgentData` then reports platform `Linux` and mobile false.
+// Chromium reports `Linux x86_64` on every Linux computer and Chromebook whatever its CPU, and `Win32` on
+// Windows, so no computer reports this value, with a touch screen or without one. The trade off: a browser
+// that does not reduce the value reports its real CPU, as Android's WebView does under a desktop user agent
+// its app sets, and keeps the computer's route. A real CPU name such as `Linux aarch64` is left unread,
+// since an ARM Linux computer with a touch screen in such a browser reports it as well.
+export const ANDROID_PLATFORM = 'Linux armv81';
 // Safari's user agent, on a Mac as on an iPhone or an iPad, and the other browsers that carry Safari's
 // tokens: Chromium's, Android's own, and the other browsers of iOS, which run on Safari's engine and take
 // no extension.
@@ -69,11 +83,11 @@ const CHROMIUM: { browser: VisitorBrowser; brand: string; token: RegExp }[] = [
  * The browser the signals describe. Safari is named on a Mac, an iPhone and an iPad, where the wallet runs
  * in it; any other browser of a phone or a tablet, or a browser the wallet does not name, is `other`.
  */
-export function browserOf({ userAgent, brands, brave, mobile }: BrowserSignals): VisitorBrowser {
+export function browserOf({ userAgent, brands, brave, mobile, platform }: BrowserSignals): VisitorBrowser {
   if (!brave && SAFARI.test(userAgent) && !NOT_SAFARI.test(userAgent)) {
     return 'safari';
   }
-  if (mobile || MOBILE.test(userAgent)) {
+  if (mobile || MOBILE.test(userAgent) || platform === ANDROID_PLATFORM) {
     return 'other';
   }
   if (brave) {
@@ -99,6 +113,7 @@ interface NavigatorSignals {
   userAgentData?: { brands?: { brand: string }[]; mobile?: boolean };
   brave?: unknown;
   maxTouchPoints?: number;
+  platform?: string;
 }
 
 /** What this page can read of its browser, or null where there is no browser, as on a server. */
@@ -113,6 +128,7 @@ export function visitorSignals(): BrowserSignals | null {
     brave: nav.brave !== undefined,
     mobile: nav.userAgentData?.mobile === true,
     touchPoints: nav.maxTouchPoints ?? 0,
+    platform: nav.platform ?? '',
   };
 }
 

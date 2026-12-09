@@ -1,10 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { browserOf, walletInstallUrl, walletStore } from './visitorBrowser.ts';
+import { browserOf, visitorSignals, walletInstallUrl, walletStore } from './visitorBrowser.ts';
 import type { BrowserSignals } from './visitorBrowser.ts';
 
 const MAC = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko)';
 const CHROME = `${MAC} Chrome/142.0.0.0 Safari/537.36`;
+const LINUX_CHROME = CHROME.replace('Macintosh; Intel Mac OS X 10_15_7', 'X11; Linux x86_64');
 
 const signals = (userAgent: string, extra: Partial<BrowserSignals> = {}): BrowserSignals => ({
   userAgent, brands: [], brave: false, mobile: false, ...extra,
@@ -22,6 +23,9 @@ test('each desktop browser is named by its brands, Brave\'s own flag or its user
     [signals('Mozilla/5.0 (Macintosh; Intel Mac OS X 15.7; rv:145.0) Gecko/20100101 Firefox/145.0'), 'firefox'],
     [signals(`${MAC} Version/27.2 Safari/605.1.15`), 'safari'],
     [signals(`${CHROME} Vivaldi/7.7`), 'other'],
+    // Chrome on Android with Desktop site on sends a Linux computer's user agent and Android's platform.
+    [signals(LINUX_CHROME, { platform: 'Linux armv81' }), 'other'],
+    [signals(LINUX_CHROME, { platform: 'Linux x86_64' }), 'chrome'],
     [signals('Node.js/26'), 'other'],
   ];
   for (const [given, expected] of cases) {
@@ -63,4 +67,35 @@ test('each desktop browser with a store listing installs from it', () => {
   assert.equal(walletStore('firefox')?.name, 'Firefox Add-ons');
   assert.equal(walletStore('safari'), null);
   assert.equal(walletStore('other'), null);
+});
+
+test('visitorSignals reads the platform Chrome on Android keeps with Desktop site on', () => {
+  const desktopSite = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) '
+    + 'Chrome/158.0.0.0 Safari/537.36';
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  Object.defineProperty(globalThis, 'navigator', {
+    configurable: true,
+    value: {
+      userAgent: desktopSite,
+      platform: 'Linux armv81',
+      maxTouchPoints: 5,
+      userAgentData: { brands: [{ brand: 'Google Chrome' }, { brand: 'Chromium' }], mobile: false },
+    },
+  });
+  try {
+    assert.deepEqual(visitorSignals(), {
+      userAgent: desktopSite,
+      brands: ['Google Chrome', 'Chromium'],
+      brave: false,
+      mobile: false,
+      touchPoints: 5,
+      platform: 'Linux armv81',
+    });
+  } finally {
+    if (previous) {
+      Object.defineProperty(globalThis, 'navigator', previous);
+    } else {
+      delete (globalThis as { navigator?: unknown }).navigator;
+    }
+  }
 });
