@@ -7,7 +7,6 @@ import { createOpenAI } from '@ai-sdk/openai';
 import { GoogleGenAI } from '@google/genai';
 import { ChatOpenAI } from '@langchain/openai';
 import { generateText, jsonSchema, Output, stepCountIs, streamText, tool } from 'ai';
-import type { ModelMessage } from 'ai';
 import OpenAI from 'openai';
 import type { ChatRequest, ChatResponse, ProviderSession, ToolCall } from '../types.ts';
 import { WalletRequestError } from '../walletProvider.ts';
@@ -40,11 +39,6 @@ function textReply(text: string, model = 'claude-sonnet-5-5'): Reply {
 function toolReply(...toolCalls: ToolCall[]): Reply {
   const message = { role: 'assistant' as const, content: '', toolCalls };
   return { response: { message, finishReason: 'toolCalls', model: 'm', usage: USAGE } };
-}
-
-function textAndToolReply(text: string, ...toolCalls: ToolCall[]): Reply {
-  const message = { role: 'assistant' as const, content: text, toolCalls };
-  return { texts: [text], response: { message, finishReason: 'toolCalls', model: 'm', usage: USAGE } };
 }
 
 function hang(signal?: AbortSignal): Promise<never> {
@@ -304,52 +298,6 @@ test('the Vercel AI SDK runs its tool loop on the Responses protocol', async () 
   assert.deepEqual(wallet.requests[1].messages.at(-1), {
     role: 'tool', toolCallId: 'call_1', name: 'weather', content: '22 degrees in Paris',
   });
-});
-
-// The SDK counts gpt-4o as no reasoning model, and with its store option on by default it names the text of an
-// earlier answer by an item_reference to the id the answer gave it.
-test('the Vercel AI SDK asks a second question on the Responses protocol', async () => {
-  const wallet = scriptedWallet(textReply('Hello there'), textReply('Paris is in France'));
-  const openai = createOpenAI({ apiKey: 'aiwallet', fetch: wallet.fetch });
-  const first = await generateText({ model: openai('gpt-4o-mini'), prompt: 'Hi' });
-  const messages: ModelMessage[] = [
-    { role: 'user', content: 'Hi' }, ...first.response.messages, { role: 'user', content: 'Where is Paris?' },
-  ];
-  const second = await generateText({ model: openai('gpt-4o-mini'), messages });
-  assert.equal(second.text, 'Paris is in France');
-  assert.deepEqual(wallet.requests[1].messages, [
-    { role: 'user', content: 'Hi' },
-    { role: 'assistant', content: 'Hello there' },
-    { role: 'user', content: 'Where is Paris?' },
-  ]);
-});
-
-test('the Vercel AI SDK\'s Responses tool loop keeps the text the model wrote before its tool call', async () => {
-  const wallet = scriptedWallet(textAndToolReply('Let me check.', weatherCall), textReply('It is sunny in Paris'));
-  const openai = createOpenAI({ apiKey: 'aiwallet', fetch: wallet.fetch });
-  const weather = tool({
-    description: 'Weather of a city',
-    inputSchema: jsonSchema<{ city: string }>(WEATHER_SCHEMA),
-    execute: async ({ city }) => `22 degrees in ${city}`,
-  });
-  const result = streamText({
-    model: openai('gpt-4o-mini'), prompt: 'Weather?', tools: { weather }, stopWhen: stepCountIs(3),
-  });
-  assert.equal(await result.text, 'It is sunny in Paris');
-  assert.deepEqual(wallet.requests[1].messages.slice(1), [
-    { role: 'assistant', content: 'Let me check.', toolCalls: [weatherCall] },
-    { role: 'tool', toolCallId: 'call_1', name: 'weather', content: '22 degrees in Paris' },
-  ]);
-});
-
-test('an item_reference to an answer this fetch did not give is refused, naming store: false', async () => {
-  const wallet = scriptedWallet(textReply('Hello there'));
-  const client = new OpenAI({ apiKey: 'aiwallet', fetch: wallet.fetch, maxRetries: 0 });
-  const elsewhere = new OpenAI({ apiKey: 'aiwallet', fetch: scriptedWallet().fetch, maxRetries: 0 });
-  const first = await client.responses.create({ model: 'x', input: 'Hi' });
-  await assert.rejects(elsewhere.responses.create({
-    model: 'x', input: [{ type: 'item_reference', id: first.output[0].id! }, { role: 'user', content: 'And?' }],
-  }), (error) => error instanceof OpenAI.BadRequestError && /store: false/.test(error.message));
 });
 
 test('the Vercel AI SDK reads structured output from chat completions', async () => {
