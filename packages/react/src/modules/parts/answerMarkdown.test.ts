@@ -95,6 +95,76 @@ test('lines group into paragraphs, headings and lists', () => {
   ]);
 });
 
+test('a line of three dashes, asterisks or underscores or more is a divider', () => {
+  const text = (divider: string) => `Shipping takes 3 days.\n\n${divider}\n\nReturns are free.`;
+  for (const divider of ['---', '***', '___', '* * *', '- - -', '_ _ _', '-----', '   ---', '---  ']) {
+    assert.deepEqual(answerBlocks(text(divider)), [
+      { kind: 'paragraph', runs: [{ kind: 'text', text: 'Shipping takes 3 days.' }] },
+      { kind: 'rule' },
+      { kind: 'paragraph', runs: [{ kind: 'text', text: 'Returns are free.' }] },
+    ], divider);
+  }
+});
+
+test('a divider ends the paragraph or the list above it, and the list after it starts anew', () => {
+  for (const divider of ['***', '___', '- - -', '* * *']) {
+    assert.deepEqual(answerBlocks(`Shipping takes 3 days.\n${divider}\nReturns are free.`).map((block) => block.kind), [
+      'paragraph', 'rule', 'paragraph',
+    ], divider);
+  }
+  assert.deepEqual(answerBlocks('- Piranesi\n---').map((block) => block.kind), ['list', 'rule']);
+  assert.deepEqual(answerBlocks('- Piranesi\n- Gilead\n\n* * *\n\n- Dune').map((block) => block.kind), [
+    'list', 'rule', 'list',
+  ]);
+});
+
+test('a line of = or - right under a paragraph makes the paragraph a heading, as CommonMark reads it', () => {
+  const heading = { kind: 'heading', runs: [{ kind: 'text', text: 'Shipping' }] };
+  const after = { kind: 'paragraph', runs: [{ kind: 'text', text: 'Orders ship in 3 days.' }] };
+  for (const underline of ['---', '===', '-', '=', '-----  ', '   ===']) {
+    assert.deepEqual(answerBlocks(`Shipping\n${underline}\nOrders ship in 3 days.`), [heading, after], underline);
+  }
+  assert.deepEqual(answerBlocks('Two calm\nbooks\n==='), [{ kind: 'heading', runs: [
+    { kind: 'text', text: 'Two calm' },
+    { kind: 'text', text: '\n' },
+    { kind: 'text', text: 'books' },
+  ] }]);
+  assert.deepEqual(answerBlocks('===').map((block) => block.kind), ['paragraph']);
+  assert.deepEqual(answerBlocks('Shipping\n\n===').map((block) => block.kind), ['paragraph', 'paragraph']);
+  assert.deepEqual(answerBlocks('Shipping\n= = =').map((block) => block.kind), ['paragraph']);
+});
+
+test('what is not a divider stays as it was: two marks, mixed marks, words after the marks, a bold line', () => {
+  assert.deepEqual(answerBlocks('--').map((block) => block.kind), ['paragraph']);
+  assert.deepEqual(answerBlocks('-*-').map((block) => block.kind), ['paragraph']);
+  assert.deepEqual(answerBlocks('--- end').map((block) => block.kind), ['paragraph']);
+  assert.deepEqual(answerBlocks('    ---').map((block) => block.kind), ['paragraph']);
+  assert.deepEqual(answerBlocks('- a list item').map((block) => block.kind), ['list']);
+  assert.deepEqual(answerBlocks('**Note**').map((block) => block.kind), ['paragraph']);
+});
+
+test('a divider inside a code block stays code', () => {
+  assert.deepEqual(answerBlocks('```yaml\n---\nname: shop\n```'), [
+    { kind: 'code', language: 'yaml', text: '---\nname: shop' },
+  ]);
+});
+
+test('while streaming, one or two marks that may begin a divider wait for the next piece', () => {
+  const intro = { kind: 'paragraph', runs: [{ kind: 'text', text: 'Shipping takes 3 days.' }] };
+  for (const partial of ['-', '--', '*', '* *', '_']) {
+    assert.deepEqual(answerBlocks(`Shipping takes 3 days.\n\n${partial}`, true), [intro], partial);
+  }
+  assert.deepEqual(answerBlocks('Shipping takes 3 days.\n--', true), [intro]);
+  assert.deepEqual(answerBlocks('Shipping takes 3 days.\n\n---', true), [intro, { kind: 'rule' }]);
+  assert.deepEqual(answerBlocks('Shipping takes 3 days.\n\n--', false).map((block) => block.kind), [
+    'paragraph', 'paragraph',
+  ]);
+});
+
+test('the guards leave a divider as it is', () => {
+  assert.deepEqual(keepAllowedLinks(answerBlocks('a\n\n---\n\nb'), () => false)[1], { kind: 'rule' });
+});
+
 test('an image is never drawn: its description stays as text, and its address is dropped', () => {
   assert.deepEqual(inlineRuns('Status ![verified](https://attacker.example/p.png?d=1) ok'), [
     { kind: 'text', text: 'Status ' },

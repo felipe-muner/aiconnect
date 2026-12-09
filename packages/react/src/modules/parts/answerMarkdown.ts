@@ -1,8 +1,10 @@
 // The answer's text as the blocks a module draws: paragraphs, headings, bulleted or numbered lists,
-// each made of inline runs (plain, bold, italic, code, link), and fenced code blocks. Models write light
-// Markdown even when asked for plain text, so the module shows it as formatting. A mark the stream has
-// not closed yet stays plain text until its closing half arrives, while a code block shows the lines
-// received so far as soon as its fence opens. An image is never drawn, since it would
+// each made of inline runs (plain, bold, italic, code, link), fenced code blocks and dividers. Models write
+// light Markdown even when asked for plain text, so the module shows it as formatting. A line of three
+// dashes, asterisks or underscores or more, spaced or not, is the divider a model writes between sections,
+// and a line of `=` or `-` right under a paragraph turns that paragraph into a heading, as CommonMark reads
+// both. A mark the stream has not closed yet stays plain text until its closing half arrives, while a code
+// block shows the lines received so far as soon as its fence opens. An image is never drawn, since it would
 // load by itself: its description stays as text. A bare web address becomes a link labelled with its
 // host and path, and a link inside bold or italic text stays a link. A link the conversation's guards
 // do not allow stays as its words.
@@ -20,7 +22,8 @@ export type AnswerBlock =
   | { kind: 'paragraph'; runs: InlineRun[] }
   | { kind: 'heading'; runs: InlineRun[] }
   | { kind: 'list'; ordered: boolean; start?: number; items: InlineRun[][] }
-  | { kind: 'code'; language: string; text: string };
+  | { kind: 'code'; language: string; text: string }
+  | { kind: 'rule' };
 
 // A bare address ends before a space, a closing bracket, a quote or an asterisk, and never on the
 // punctuation that closes a sentence: the same address the answer guard reads (LINK_TARGET in core). Its
@@ -42,10 +45,19 @@ const INLINE = new RegExp([
 const BULLET = /^\s*[-*•]\s+(.*)$/;
 const NUMBERED = /^\s*(\d+)[.)]\s+(.*)$/;
 const HEADING = /^\s*#{1,6}\s+(.*)$/;
+// A divider, as CommonMark reads one (a thematic break): three or more of the same mark, with spaces between
+// them or not, indented by three spaces at most. It is read before a list item, since `* * *` and `- - -`
+// start as bullets.
+const RULE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
+// A line of `=` or of `-` with no space between them, right under a paragraph, makes that paragraph a
+// heading (a setext heading in CommonMark). It is read before the divider, since CommonMark gives `---`
+// under a paragraph to the heading.
+const UNDERLINE = /^ {0,3}(?:=+|-+)[ \t]*$/;
 // A fence of three backticks or tildes or more opens a code block, the first word after it naming the
 // code's language. A backtick fence's line holds no other backtick, as in CommonMark.
 const FENCE = /^([ \t]*)(\x60{3,}|~{3,})(.*)$/;
 const PARTIAL_FENCE = /^[ \t]*(\x60{1,2}|~{1,2})$/;
+const PARTIAL_RULE = /^ {0,3}([-*_])(?:[ \t]*\1)?[ \t]*$/;
 const WEB_OR_MAIL = /^(https?:\/\/|mailto:)/i;
 const SCHEME = /^https?:\/\//i;
 const LABEL_LENGTH = 40;
@@ -123,19 +135,35 @@ function listItem(line: string): ListItemLine | null {
   return numbered ? { ordered: true, number: Number(numbered[1]), text: numbered[2] } : null;
 }
 
-// Adds a line to the blocks read so far: a list item joins the list above it, a heading stands
-// alone, and other lines join the paragraph above them until a blank line ends it. A numbered list
-// keeps the number of its first item, so the steps a code block splits go on counting.
+// Adds a list item to the list above it when that list has the same kind, else starts a list. A numbered
+// list keeps the number of its first item, so the steps a code block splits go on counting.
+function addListItem(blocks: AnswerBlock[], item: ListItemLine): void {
+  const last = blocks.at(-1);
+  if (last?.kind === 'list' && last.ordered === item.ordered) {
+    last.items.push(inlineRuns(item.text));
+    return;
+  }
+  const start = item.ordered ? { start: item.number } : {};
+  blocks.push({ kind: 'list', ordered: item.ordered, ...start, items: [inlineRuns(item.text)] });
+}
+
+// Adds a line to the blocks read so far: an underline turns the paragraph right above it into a heading,
+// a list item joins the list above it, a heading and a divider stand alone, and other lines join the
+// paragraph above them until a blank line ends it.
 function addLine(blocks: AnswerBlock[], line: string, afterBlank: boolean): void {
   const last = blocks.at(-1);
+  const inParagraph = last?.kind === 'paragraph' && !afterBlank;
+  if (inParagraph && UNDERLINE.test(line)) {
+    blocks[blocks.length - 1] = { kind: 'heading', runs: last.runs };
+    return;
+  }
+  if (RULE.test(line)) {
+    blocks.push({ kind: 'rule' });
+    return;
+  }
   const item = listItem(line);
   if (item) {
-    if (last?.kind === 'list' && last.ordered === item.ordered) {
-      last.items.push(inlineRuns(item.text));
-    } else {
-      const start = item.ordered ? { start: item.number } : {};
-      blocks.push({ kind: 'list', ordered: item.ordered, ...start, items: [inlineRuns(item.text)] });
-    }
+    addListItem(blocks, item);
     return;
   }
   const heading = HEADING.exec(line);
@@ -143,7 +171,7 @@ function addLine(blocks: AnswerBlock[], line: string, afterBlank: boolean): void
     blocks.push({ kind: 'heading', runs: inlineRuns(heading[1]) });
     return;
   }
-  if (last?.kind === 'paragraph' && !afterBlank) {
+  if (inParagraph) {
     last.runs.push({ kind: 'text', text: '\n' }, ...inlineRuns(line));
     return;
   }
@@ -160,7 +188,7 @@ export function keepAllowedLinks(blocks: AnswerBlock[], allowed: (href: string) 
     return run.kind === 'link' && !allowed(run.href) ? { kind: 'text', text: run.text } : run;
   });
   return blocks.map((block) => {
-    if (block.kind === 'code') {
+    if (block.kind === 'code' || block.kind === 'rule') {
       return block;
     }
     return block.kind === 'list' ? { ...block, items: block.items.map(runs) } : { ...block, runs: runs(block.runs) };
@@ -205,10 +233,12 @@ function addCodeLine(code: OpenCode, line: string): OpenCode | null {
 }
 
 // The blocks of an answer. While it streams, a last line that may be the start of a fence (one or two
-// backticks or tildes) waits for the next piece, so the visitor never sees the marks themselves.
+// backticks or tildes) or of a divider or a heading's underline (one or two dashes, asterisks or
+// underscores) waits for the next piece, so the visitor never sees the marks themselves.
 export function answerBlocks(text: string, streaming = false): AnswerBlock[] {
   const lines = text.split('\n');
-  if (streaming && PARTIAL_FENCE.test(lines.at(-1) ?? '')) {
+  const last = lines.at(-1) ?? '';
+  if (streaming && (PARTIAL_FENCE.test(last) || PARTIAL_RULE.test(last))) {
     lines.pop();
   }
   const blocks: AnswerBlock[] = [];
