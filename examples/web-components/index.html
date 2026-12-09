@@ -1,0 +1,77 @@
+<!doctype html>
+<!--
+  A bookshop page with no build step. One script tag from jsDelivr defines <aiconnect-chat>, and the chat
+  reads the shop's tools from the MCP server that server.mjs runs at /api/mcp. The visitor's own AI
+  account answers, through AI Wallet or a sign in to OpenRouter.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Bookshop with an AI Connect chat</title>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorpass/aiconnect-elements@0.1/dist/aiconnect-elements.js" defer></script>
+    <style>
+      body {
+        margin: 0;
+        background: var(--aic-ground);
+        color: var(--aic-ink);
+        font-family: system-ui, sans-serif;
+      }
+
+      main {
+        display: grid;
+        gap: 20px;
+        max-width: 760px;
+        margin: 0 auto;
+        padding: 32px 20px 80px;
+      }
+
+      h1 {
+        margin: 0;
+        font-size: clamp(30px, 4vw, 42px);
+        letter-spacing: -0.02em;
+      }
+
+      p {
+        margin: 0;
+        color: var(--aic-muted);
+        font-size: 17px;
+        line-height: 1.5;
+      }
+
+      .frame-notice {
+        padding: 12px 16px;
+        border: 1px solid var(--aic-border);
+        border-radius: 12px;
+      }
+
+      .frame-notice[hidden] {
+        display: none;
+      }
+
+      aiconnect-chat {
+        --aic-inline-height: 640px;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Books for every mood</h1>
+      <p>Ask the chat for a book. It searches this shop's catalog with its MCP tool and answers on your own AI account.</p>
+      <p class="frame-notice" hidden>
+        AI Wallet works on top level pages. Open this preview in its own tab to answer with the wallet, or sign in
+        to OpenRouter from the chat.
+      </p>
+      <aiconnect-chat variant="inline" mcp="/api/mcp" heading="Bookshop assistant" credit
+        system="You recommend books from this site's catalog. Always search the catalog before recommending. Answer in the visitor's language."
+        suggestions='["A calm book for tonight", "An adventure under 320 pages"]'
+        tool-labels='{"search_books": "Searching the catalog"}'></aiconnect-chat>
+    </main>
+    <script>
+      // In an editor's preview frame, such as StackBlitz's, the page says how to reach AI Wallet.
+      if (window.top !== window) {
+        document.querySelector('.frame-notice').hidden = false;
+      }
+    </script>
+  </body>
+</html>

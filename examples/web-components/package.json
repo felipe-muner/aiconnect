@@ -1,0 +1,14 @@
+{
+  "name": "aiconnect-example-web-components",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "description": "A plain HTML page with an AI Connect chat that answers from a bookshop's MCP server, ready for StackBlitz.",
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2"
+  }
+}
